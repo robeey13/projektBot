@@ -6,6 +6,68 @@ using various search strategies and optimization algorithms.
 """
 
 import itertools
+import multiprocessing
+import random
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+from .tradeup import Skin, analyze_tradeup_profitability, get_possible_outcomes
+
+
+@dataclass
+class SearchCriteria:
+    """Criteria for filtering and searching trade-up combinations."""
+    max_input_cost: float = 100.0  # Maximum total cost of input skins
+    min_profit_percentage: float = 25.0  # Minimum profit percentage
+    min_expected_profit: float = 5.0  # Minimum expected profit in dollars
+    max_risk_percentage: float = 70.0  # Maximum risk of loss
+    preferred_collections: List[str] = field(default_factory=list)  # Preferred collections
+    excluded_collections: List[str] = field(default_factory=list)  # Collections to exclude
+    max_skin_price: float = 50.0  # Maximum price per individual skin
+    min_skin_price: float = 0.10  # Minimum price per individual skin
+    target_rarity: Optional[str] = None  # Target input rarity (Consumer Grade, Industrial Grade, etc.)
+    max_processes: int = 4  # Maximum number of parallel processes
+    timeout_seconds: int = 300  # Search timeout in seconds
+    sample_size: int = 1000  # Number of combinations to sample
+
+
+@dataclass
+class TradeUpResult:
+    """Result of a profitable trade-up search."""
+    input_skins: List[Dict]  # Serializable skin data
+    input_cost: float
+    expected_value: float
+    expected_profit: float
+    profit_percentage: float
+    risk_score: float  # Probability of losing money
+    best_case_profit: float
+    worst_case_loss: float
+    num_outcomes: int
+    collections_used: List[str]
+    timestamp: float
+
+
+class AutomaticTradeUpFinder:
+    """Automatically finds profitable trade-up combinations."""
+    
+    def __init__(self, skin_database):
+        """
+        Initialize the automatic finder.
+        
+        Args:
+            skin_database: Database of CS2 skins (SkinDatabase object or list of Skin objects)
+        """
+        if hasattr(skin_database, 'get_all_skins'):
+            # It's a SkinDatabase object
+            self.skin_db = skin_database
+            self.all_skins = skin_database.get_all_skins()
+        else:
+            # It's a list of Skin objects
+            self.skin_db = None
+            self.all_skins = skin_database
+        self.results_cache = {}
 import multiprocessing as mp
 from typing import List, Dict, Tuple, Optional
 from dataclasses import dataclass, asdict
@@ -51,15 +113,21 @@ class TradeUpResult:
 class AutomaticTradeUpFinder:
     """Automatically finds profitable trade-up combinations."""
     
-    def __init__(self, skin_database: SkinDatabase):
+    def __init__(self, skin_database):
         """
         Initialize the automatic finder.
         
         Args:
-            skin_database: Database of CS2 skins
+            skin_database: Database of CS2 skins (SkinDatabase object or list of Skin objects)
         """
-        self.skin_db = skin_database
-        self.all_skins = skin_database.get_all_skins()
+        if hasattr(skin_database, 'get_all_skins'):
+            # It's a SkinDatabase object
+            self.skin_db = skin_database
+            self.all_skins = skin_database.get_all_skins()
+        else:
+            # It's a list of Skin objects
+            self.skin_db = None
+            self.all_skins = skin_database
         self.results_cache = {}
         
     def filter_skins_by_criteria(self, criteria: SearchCriteria) -> List[Skin]:
